@@ -1,11 +1,11 @@
 const express = require('express');
 const { Client, LocalAuth } = require('whatsapp-web.js');
-const qrcode = require('qrcode-terminal');
 
 const app = express();
 app.use(express.json());
 
-// Render-এর ফ্রি সার্ভারে ঠিকমতো চলার জন্য Puppeteer কনফিগারেশন
+let latestQR = ''; // QR কোড সেভ রাখার ভেরিয়েবল
+
 const client = new Client({
     authStrategy: new LocalAuth(),
     puppeteer: {
@@ -18,27 +18,46 @@ const client = new Client({
     }
 });
 
-// QR Code জেনারেট
+// QR Code রিসিভ হলে সেটি latestQR-এ সেভ করবে
 client.on('qr', qr => {
-    console.log('====================================');
-    console.log('SCAN THIS QR CODE WITH YOUR WHATSAPP');
-    console.log('====================================');
-    qrcode.generate(qr, { small: true });
+    console.log('QR Code is ready! Go to your /qr link to scan it.');
+    latestQR = qr;
 });
 
-// കണকশন সাকসেস মেসেজ
+// কানেক্ট হয়ে গেলে মেসেজ দেখাবে
 client.on('ready', () => {
     console.log('✅ WhatsApp API is READY and CONNECTED!');
+    latestQR = 'CONNECTED';
 });
 
 client.initialize();
 
-// ১. cPanel থেকে মেসেজ রিসিভ করার এন্ডপয়েন্ট
+// ==========================================
+// 🌟 ম্যাজিক: ওয়েবপেজে QR কোড দেখানোর লিংক
+// ==========================================
+app.get('/qr', (req, res) => {
+    if (latestQR === 'CONNECTED') {
+        return res.send('<h2 style="color: green; text-align: center; margin-top: 50px;">✅ WhatsApp is already connected!</h2>');
+    } else if (latestQR) {
+        // QR কোড জেনারেটরের মাধ্যমে ছবি তৈরি করে স্ক্রিনে দেখাবে
+        const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=350x350&data=${encodeURIComponent(latestQR)}`;
+        return res.send(`
+            <div style="text-align: center; margin-top: 50px; font-family: Arial, sans-serif;">
+                <h2 style="color: #2563eb;">Scan this QR Code with WhatsApp</h2>
+                <img src="${qrImageUrl}" alt="QR Code" style="border: 2px solid #ccc; padding: 10px; border-radius: 10px;" />
+                <p style="color: #666; margin-top: 15px;">If it fails, refresh the page to get a new code.</p>
+            </div>
+        `);
+    } else {
+        return res.send('<h2 style="text-align: center; margin-top: 50px; color: #f59e0b;">⏳ Please wait... QR code is generating. Refresh this page after 10 seconds.</h2>');
+    }
+});
+
+// cPanel থেকে মেসেজ রিসিভ করার এন্ডপয়েন্ট
 app.post('/send', async (req, res) => {
     const { phone, message } = req.body;
     if (!phone || !message) return res.status(400).json({ error: 'Missing phone or message' });
 
-    // নাম্বার ফরমেটিং (880...)
     let formattedPhone = phone.replace(/\D/g, ''); 
     if (formattedPhone.startsWith('0')) formattedPhone = '88' + formattedPhone;
     const chatId = formattedPhone + '@c.us';
@@ -51,7 +70,7 @@ app.post('/send', async (req, res) => {
     }
 });
 
-// ২. Cron Job-এর জন্য পিং (সার্ভার ঘুম থেকে জাগিয়ে রাখার জন্য)
+// Cron Job-এর জন্য পিং
 app.get('/ping', (req, res) => {
     res.send('pong (Server is Awake!)');
 });
